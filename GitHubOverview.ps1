@@ -223,11 +223,14 @@ try {
             Notes   = $notes
             MaxSev  = ($notes | Measure-Object Sev -Maximum).Maximum
             Updated = ([datetime]$n.updatedAt).ToLocalTime()
+            Created = ([datetime]$n.createdAt).ToLocalTime()
+            # 0 open PRs, 1 open issues, 2 closed PRs, 3 closed issues
+            Group   = $(if ($n.state -eq 'OPEN') { 0 } else { 2 }) + $(if ($n.__typename -eq 'PullRequest') { 0 } else { 1 })
         }
     }
     Write-Verbose ('{0:HH:mm:ss.fff} notes done' -f (Get-Date))
-    # Open items first, newest activity on top; recently closed ones below, also newest first.
-    $rows = @($rows | Sort-Object @{ Expression = { $_.Node.state -eq 'OPEN' }; Descending = $true }, @{ Expression = 'Updated'; Descending = $true })
+    # Open PRs, open issues, closed PRs, closed issues; within each group the newest first.
+    $rows = @($rows | Sort-Object Group, @{ Expression = 'Created'; Descending = $true })
 
     $sevClass = @{ 3 = 'red'; 2 = 'orange'; 1 = 'blue'; 0 = 'green'; -1 = 'grey'; -2 = 'merged'; -3 = 'closed' }
     $sb = New-Object System.Text.StringBuilder
@@ -245,14 +248,16 @@ try {
         }) -join ''
         $author = if ($n.author) { Encode $n.author.login } else { 'ghost' }
         [void]$sb.AppendFormat(
-            '<tr data-kind="{0}" data-sev="{1}" data-updated="{2}" data-state="{16}"><td class="repo"><a href="https://github.com/{3}">{4}</a></td>' +
+            '<tr data-kind="{0}" data-sev="{1}" data-updated="{2}" data-state="{16}" data-group="{17}" data-created="{18}">' +
+            '<td class="repo"><a href="https://github.com/{3}">{4}</a></td>' +
             '<td><span class="kind {5}">{0}</span> <a href="{6}">#{7}</a></td>' +
             '<td class="title"><a href="{6}">{8}</a>{9}<div class="sub">by {10} {11}</div></td>' +
-            '<td class="roles">{12}</td><td class="age" title="{13}">{14}</td><td class="notes">{15}</td></tr>',
+            '<td class="roles">{12}</td><td class="age">{19}</td><td class="age" title="{13}">{14}</td><td class="notes">{15}</td></tr>',
             $kind, $row.MaxSev, $row.Updated.ToString('o'), $repo, (Encode $repo), $kind.ToLower(), (Encode $n.url), $n.number,
             (Encode $n.title), $branch, $author, $labels, (Encode ($row.Roles -join ', ')),
             $row.Updated.ToString('yyyy-MM-dd HH:mm'), (Format-Age $row.Updated), $notesHtml,
-            $(if ($n.state -eq 'OPEN') { 'open' } else { 'closed' }))
+            $(if ($n.state -eq 'OPEN') { 'open' } else { 'closed' }),
+            $row.Group, $row.Created.ToString('o'), $row.Created.ToString('yyyy-MM-dd'))
     }
 
     $open        = @($rows | Where-Object { $_.Node.state -eq 'OPEN' })
@@ -261,11 +266,11 @@ try {
     $actionCount = @($open | Where-Object { $_.MaxSev -ge 2 }).Count
     $closedCount = $rows.Count - $open.Count
     $body = $sb.ToString()
-    if (-not $body) { $body = '<tr><td colspan="6" class="empty">No open issues or pull requests. Enjoy!</td></tr>' }
+    if (-not $body) { $body = '<tr><td colspan="7" class="empty">No open issues or pull requests. Enjoy!</td></tr>' }
     $summary = "$($open.Count) open &middot; $prCount PRs &middot; $issueCount issues &middot; <b>$actionCount need action</b> &middot; $closedCount closed/merged in the last $closedDays days"
     $generated = Get-Date -Format 'yyyy-MM-dd HH:mm'
 } catch {
-    $body = '<tr><td colspan="6" class="empty error">Could not load data: {0}</td></tr>' -f (Encode $_.Exception.Message)
+    $body = '<tr><td colspan="7" class="empty error">Could not load data: {0}</td></tr>' -f (Encode $_.Exception.Message)
     $summary = 'Error'
     $generated = Get-Date -Format 'yyyy-MM-dd HH:mm'
     $me = ''
@@ -338,7 +343,7 @@ tr[data-state="closed"] td { opacity:.65; } tr[data-state="closed"] .title a { t
   <input id="q" type="search" placeholder="Filter by repo, title, note...">
 </div>
 <div class="table"><table>
-<thead><tr><th data-s="repo">Repository</th><th data-s="num">#</th><th data-s="title">Title</th><th>Role</th><th data-s="updated">Updated</th><th data-s="sev">What's needed</th></tr></thead>
+<thead><tr><th data-s="repo">Repository</th><th data-s="num">#</th><th data-s="title">Title</th><th>Role</th><th data-s="created">Created</th><th data-s="updated">Updated</th><th data-s="sev">What's needed</th></tr></thead>
 <tbody id="rows">
 $body
 </tbody></table></div>
@@ -376,18 +381,24 @@ $body
     save('gho-filter', filter); save('gho-q', q.value); save('gho-y', String(window.scrollY));
     location.reload();
   }, 300000);
-  var dir = { updated: -1 }; // the page starts sorted newest first
+  // The page starts as: open PRs, open issues, closed PRs, closed issues, each newest created first.
+  // Sorting on Created keeps those groups; the other columns sort the whole list.
+  var dir = { created: -1 };
   document.querySelectorAll('th[data-s]').forEach(function (th, i) {
     th.addEventListener('click', function () {
-      var key = th.dataset.s, d = dir[key] = -(dir[key] || (key === 'sev' || key === 'updated' ? 1 : -1));
+      var key = th.dataset.s, d = dir[key] = -(dir[key] || (key === 'sev' || key === 'updated' || key === 'created' ? 1 : -1));
       var rows = Array.prototype.slice.call(tbody.rows).filter(function (r) { return r.dataset.kind; });
       function val(r) {
         if (key === 'sev') return +r.dataset.sev;
         if (key === 'updated') return r.dataset.updated;
+        if (key === 'created') return r.dataset.created;
         if (key === 'num') return +r.cells[1].textContent.replace(/\D/g, '');
         return r.cells[key === 'repo' ? 0 : 2].textContent.toLowerCase();
       }
-      rows.sort(function (a, b) { var x = val(a), y = val(b); return x < y ? -d : x > y ? d : 0; });
+      rows.sort(function (a, b) {
+        if (key === 'created' && a.dataset.group !== b.dataset.group) return a.dataset.group < b.dataset.group ? -1 : 1;
+        var x = val(a), y = val(b); return x < y ? -d : x > y ? d : 0;
+      });
       rows.forEach(function (r) { tbody.appendChild(r); });
     });
   });

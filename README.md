@@ -1,8 +1,11 @@
 # GitHub Overview
 
-A local page with all open issues and pull requests that concern you on GitHub, newest activity on
-top, each with a short note on what it needs: a rebase, a failing CI run, a review, a reply.
-Issues and pull requests closed or merged in the last 14 days are listed below them.
+A local page with all open issues and pull requests that concern you on GitHub, each with a short
+note on what it needs: a rebase, a failing CI run, a review, a reply. Issues and pull requests
+closed or merged in the last 14 days are listed too.
+
+The list is in four groups: open pull requests, open issues, closed pull requests, closed issues;
+within each group the most recently created first. Click a column header to sort otherwise.
 
 For Windows; uses the [GitHub CLI](https://cli.github.com) (`gh`) you are already logged in with,
 so no token to manage.
