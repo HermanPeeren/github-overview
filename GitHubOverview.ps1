@@ -234,7 +234,13 @@ try {
 
     $sevClass = @{ 3 = 'red'; 2 = 'orange'; 1 = 'blue'; 0 = 'green'; -1 = 'grey'; -2 = 'merged'; -3 = 'closed' }
     $sb = New-Object System.Text.StringBuilder
-    foreach ($row in $rows) {
+    $groupNames = @('Open pull requests', 'Open issues',
+        "Pull requests closed or merged in the last $closedDays days", "Issues closed in the last $closedDays days")
+    foreach ($g in 0..3) {
+      $groupRows = @($rows | Where-Object { $_.Group -eq $g })
+      [void]$sb.AppendFormat('<tr class="group-head" data-head="{0}"><td colspan="7">{1} <span class="count">{2}</span></td></tr>',
+          $g, (Encode $groupNames[$g]), $groupRows.Count)
+      foreach ($row in $groupRows) {
         $n = $row.Node
         $isPr = $n.__typename -eq 'PullRequest'
         $kind = if ($isPr) { 'PR' } else { 'Issue' }
@@ -258,6 +264,7 @@ try {
             $row.Updated.ToString('yyyy-MM-dd HH:mm'), (Format-Age $row.Updated), $notesHtml,
             $(if ($n.state -eq 'OPEN') { 'open' } else { 'closed' }),
             $row.Group, $row.Created.ToString('o'), $row.Created.ToString('yyyy-MM-dd'))
+      }
     }
 
     $open        = @($rows | Where-Object { $_.Node.state -eq 'OPEN' })
@@ -266,7 +273,7 @@ try {
     $actionCount = @($open | Where-Object { $_.MaxSev -ge 2 }).Count
     $closedCount = $rows.Count - $open.Count
     $body = $sb.ToString()
-    if (-not $body) { $body = '<tr><td colspan="7" class="empty">No open issues or pull requests. Enjoy!</td></tr>' }
+    if ($rows.Count -eq 0) { $body ='<tr><td colspan="7" class="empty">No open issues or pull requests. Enjoy!</td></tr>' }
     $summary = "$($open.Count) open &middot; $prCount PRs &middot; $issueCount issues &middot; <b>$actionCount need action</b> &middot; $closedCount closed/merged in the last $closedDays days"
     $generated = Get-Date -Format 'yyyy-MM-dd HH:mm'
 } catch {
@@ -323,6 +330,10 @@ a { color:var(--link); text-decoration:none; } a:hover { text-decoration:underli
 .note.merged { color:var(--purple); } .note.closed { color:var(--grey); }
 tr[data-state="closed"] td { opacity:.65; } tr[data-state="closed"] .title a { text-decoration:line-through; font-weight:400; }
 .banner { background:var(--blue); color:#fff; padding:8px 14px; border-radius:6px; margin-bottom:12px; font-weight:600; }
+tr.group-head td { background:var(--bg); font-size:15px; font-weight:700; padding:18px 10px 8px; border-top:1px solid var(--line); }
+tr.group-head:first-child td { border-top:0; padding-top:12px; }
+tr.group-head .count { display:inline-block; min-width:22px; margin-left:6px; padding:0 7px; border-radius:10px; font-size:12px;
+  text-align:center; color:var(--muted); border:1px solid var(--line); background:var(--card); font-weight:600; }
 .empty { text-align:center; padding:32px; color:var(--muted); } .error { color:var(--red); }
 </style>
 </head>
@@ -351,15 +362,26 @@ $body
 <script>
 (function () {
   var filter = 'all', tbody = document.getElementById('rows'), q = document.getElementById('q');
+  var grouped = true; // headings show while the list is in its four groups (sorted on Created)
   function apply() {
-    var text = q.value.toLowerCase();
+    var text = q.value.toLowerCase(), counts = {};
     Array.prototype.forEach.call(tbody.rows, function (r) {
       if (!r.dataset.kind) return;
+      apply1(r, text);
+      if (r.style.display !== 'none') counts[r.dataset.group] = (counts[r.dataset.group] || 0) + 1;
+    });
+    tbody.querySelectorAll('tr.group-head').forEach(function (h) {
+      var n = counts[h.dataset.head] || 0;
+      h.querySelector('.count').textContent = n;
+      // hide headings when sorted on another column, and empty groups while a filter or search is active
+      h.style.display = grouped && (n > 0 || (filter === 'all' && !text)) ? '' : 'none';
+    });
+  }
+  function apply1(r, text) {
       var ok = filter === 'all' || (filter === 'action' ? +r.dataset.sev >= 2
         : filter === 'closed' ? r.dataset.state === 'closed' : r.dataset.kind === filter);
       if (ok && text) ok = r.textContent.toLowerCase().indexOf(text) >= 0;
       r.style.display = ok ? '' : 'none';
-    });
   }
   document.querySelectorAll('.controls button').forEach(function (b) {
     b.addEventListener('click', function () {
@@ -399,9 +421,21 @@ $body
         if (key === 'created' && a.dataset.group !== b.dataset.group) return a.dataset.group < b.dataset.group ? -1 : 1;
         var x = val(a), y = val(b); return x < y ? -d : x > y ? d : 0;
       });
-      rows.forEach(function (r) { tbody.appendChild(r); });
+      grouped = key === 'created';
+      var heads = tbody.querySelectorAll('tr.group-head');
+      if (grouped) {
+        // heading of each group, then that group's rows (rows are already sorted group by group)
+        heads.forEach(function (h) {
+          tbody.appendChild(h);
+          rows.forEach(function (r) { if (r.dataset.group === h.dataset.head) tbody.appendChild(r); });
+        });
+      } else {
+        rows.forEach(function (r) { tbody.appendChild(r); });
+      }
+      apply();
     });
   });
+  apply();
 })();
 </script>
 </body>
