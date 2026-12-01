@@ -1,0 +1,29 @@
+query($q: String!, $after: String) {
+  search(query: $q, type: ISSUE, first: 100, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ... on Issue {
+        number title url createdAt updatedAt state closedAt stateReason
+        author { login }
+        repository { nameWithOwner }
+        assignees(first: 5) { nodes { login } }
+        labels(first: 10) { nodes { name color } }
+        comments(last: 1) { totalCount nodes { author { login } createdAt } }
+      }
+      ... on PullRequest {
+        number title url createdAt updatedAt isDraft state closedAt merged mergedAt
+        author { login }
+        repository { nameWithOwner viewerCanAdminister }
+        baseRefName headRefName
+        mergeable mergeStateStatus reviewDecision
+        labels(first: 10) { nodes { name color } }
+        reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } }
+        latestReviews(first: 10) { nodes { author { login } state } }
+        comments(last: 1) { totalCount nodes { author { login } createdAt } }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      }
+    }
+  }
+}
+
